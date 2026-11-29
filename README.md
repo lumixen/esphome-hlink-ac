@@ -86,7 +86,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/lumixen/esphome-hlink-ac.git
-      ref: 2026.9.0
+      ref: 2026.11.0
     components: [hlink_ac]
 
 climate:
