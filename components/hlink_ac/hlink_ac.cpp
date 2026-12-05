@@ -190,7 +190,9 @@ void HlinkAc::dump_config() {
                     ? this->hlink_entity_status_.remote_control_lock.value() ? "ON" : "OFF"
                     : "N/A");
 #endif
-  this->check_uart_settings(9600, 1, uart::UART_CONFIG_PARITY_ODD, 8);
+  // UART settings (9600, odd parity, 8 data bits, 1 stop bit) are validated at
+  // build time in climate.py FINAL_VALIDATE_SCHEMA. This replaces the deprecated
+  // check_uart_settings() runtime call, which is removed in ESPHome 2027.3.0.
 }
 
 void HlinkAc::set_status_update_interval(uint32_t interval_ms) {
