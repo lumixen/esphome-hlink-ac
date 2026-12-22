@@ -190,7 +190,6 @@ void HlinkAc::dump_config() {
                     ? this->hlink_entity_status_.remote_control_lock.value() ? "ON" : "OFF"
                     : "N/A");
 #endif
-  this->check_uart_settings(9600, 1, uart::UART_CONFIG_PARITY_ODD, 8);
 }
 
 void HlinkAc::set_status_update_interval(uint32_t interval_ms) {
