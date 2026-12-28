@@ -102,6 +102,8 @@ climate:
       - BOTH
     reference_temperature: 25 # Optional. Center point (°C) for target temperature in HEAT_COOL (auto) mode. Settable range is ±3°C around this value. Defaults to 25.
     remember_target_temperatures: false # Optional. Defaults to false. Remembers the last target temperature set by the user per mode and writes it back when the AC is turned on.
+    polling_feature_criticality: # Optional. Overrides the default required/optional behavior for individual polled features.
+      fan_mode: required
 
 switch:
   - platform: hlink_ac

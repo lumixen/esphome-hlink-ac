@@ -23,5 +23,7 @@ climate:
   - platform: hlink_ac
     name: "H-Link Test Climate Device"
     hvac_actions: true
+    polling_feature_criticality:
+      fan_mode: required
     supported_presets:
       - AWAY

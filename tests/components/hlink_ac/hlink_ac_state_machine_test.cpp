@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "common.h"
 #include "hlink_test_utils.h"
 
@@ -174,6 +176,65 @@ TEST_F(HlinkAcStateMachineTest, PollingCycleWithFailedFeatureDoesNotPublishOrCap
   EXPECT_FALSE(stored_temps.heat_target_temperature.has_value());
   EXPECT_FALSE(stored_temps.heat_cool_target_temperature.has_value());
   EXPECT_FALSE(stored_temps.dry_target_temperature.has_value());
+}
+
+TEST_F(HlinkAcStateMachineTest, PollingCycleWithFailedOptionalFeatureDoesNotDependOnFeatureOrder) {
+  auto polling_features = this->ac_.status().polling_features;
+  auto optional_feature_it = std::find_if(polling_features.begin(), polling_features.end(), [](const auto &feature) {
+    return feature.criticality == PollingFeatureCriticality::OPTIONAL &&
+           feature.request.request_frame.p.address == FeatureType::FAN_MODE;
+  });
+  ASSERT_NE(optional_feature_it, polling_features.end());
+  PollingFeature optional_feature = *optional_feature_it;
+  polling_features.erase(optional_feature_it);
+  polling_features.insert(polling_features.begin(), optional_feature);
+  this->ac_.status().polling_features = polling_features;
+
+  this->ac_.request_status_update_for_test();
+  ASSERT_EQ(this->ac_.state(), REQUEST_NEXT_STATUS_FEATURE);
+
+  this->send_poll_request_and_assert("MT P=0002 C=FFFD\r");  // FAN_MODE, now before required features
+  this->inject_response_and_step("NG P=FFFF C=FFFF\r");      // Optional feature failure
+  EXPECT_EQ(this->ac_.state(), REQUEST_NEXT_STATUS_FEATURE);
+
+  this->send_poll_request_and_assert("MT P=0000 C=FFFF\r");  // POWER_STATE
+  this->inject_response_and_step("OK P=01 C=FFFE\r");
+  this->send_poll_request_and_assert("MT P=0001 C=FFFE\r");  // MODE
+  this->inject_response_and_step("OK P=0040 C=FFBF\r");
+  this->send_poll_request_and_assert("MT P=0003 C=FFFC\r");  // TARGET_TEMP
+  this->inject_response_and_step("OK P=0016 C=FFE9\r");
+  this->send_poll_request_and_assert("MT P=0100 C=FFFE\r");  // CURRENT_INDOOR_TEMP
+  this->inject_response_and_step("OK P=0018 C=FFE7\r");
+  this->send_poll_request_and_assert("MT P=0900 C=FFF6\r");  // MODEL_NAME
+  this->inject_response_and_step("OK P=52414B2D3235504543 C=FDB5\r");
+
+  EXPECT_EQ(this->ac_.state(), PUBLISH_UPDATE_IF_ANY);
+  this->ac_.loop();  // Publish updates
+  this->ac_.loop();  // Capture target temperature
+  EXPECT_EQ(this->ac_.state(), IDLE);
+  EXPECT_EQ(this->publish_count_, 1);
+}
+
+TEST_F(HlinkAcStateMachineTest, PollingFeatureCriticalityCanOverrideCodeDefault) {
+  this->ac_.set_polling_feature_criticality(FeatureType::FAN_MODE, PollingFeatureCriticality::REQUIRED);
+  this->ac_.request_status_update_for_test();
+  ASSERT_EQ(this->ac_.state(), REQUEST_NEXT_STATUS_FEATURE);
+
+  this->send_poll_request_and_assert("MT P=0000 C=FFFF\r");  // POWER_STATE
+  this->inject_response_and_step("OK P=01 C=FFFE\r");
+  this->send_poll_request_and_assert("MT P=0001 C=FFFE\r");  // MODE
+  this->inject_response_and_step("OK P=0040 C=FFBF\r");
+  this->send_poll_request_and_assert("MT P=0003 C=FFFC\r");  // TARGET_TEMP
+  this->inject_response_and_step("OK P=0016 C=FFE9\r");
+  this->send_poll_request_and_assert("MT P=0100 C=FFFE\r");  // CURRENT_INDOOR_TEMP
+  this->inject_response_and_step("OK P=0018 C=FFE7\r");
+  this->send_poll_request_and_assert("MT P=0002 C=FFFD\r");  // FAN_MODE (overridden to required)
+  this->inject_response_and_step("NG P=FFFF C=FFFF\r");
+  this->send_poll_request_and_assert("MT P=0900 C=FFF6\r");  // MODEL_NAME
+  this->inject_response_and_step("OK P=52414B2D3235504543 C=FDB5\r");
+
+  EXPECT_EQ(this->ac_.state(), IDLE);
+  EXPECT_EQ(this->publish_count_, 0);
 }
 
 TEST_F(HlinkAcStateMachineTest, PollingCycleWithInvalidResponseDoesNotPublishOrCapture) {
