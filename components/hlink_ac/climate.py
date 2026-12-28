@@ -82,12 +82,8 @@ SUPPORTED_CLIMATE_PRESETS_OPTIONS = {
 
 FeatureTypeEnum = hlink_ac_ns.enum("FeatureType")
 PollingFeatureCriticalityEnum = hlink_ac_ns.enum("PollingFeatureCriticality", True)
-POLLING_FEATURE_TYPES = {
-    "power_state": FeatureTypeEnum.POWER_STATE,
-    "mode": FeatureTypeEnum.MODE,
+CONFIGURABLE_POLLING_FEATURES = {
     "fan_mode": FeatureTypeEnum.FAN_MODE,
-    "target_temperature": FeatureTypeEnum.TARGET_TEMP,
-    "current_temperature": FeatureTypeEnum.CURRENT_INDOOR_TEMP,
     "swing_mode": FeatureTypeEnum.SWING_MODE,
     "leave_home_status": FeatureTypeEnum.LEAVE_HOME_STATUS_READ,
     "activity_status": FeatureTypeEnum.ACTIVITY_STATUS,
@@ -103,7 +99,7 @@ POLLING_FEATURE_CRITICALITY_OPTIONS = {
 POLLING_FEATURE_CRITICALITY_SCHEMA = cv.Schema(
     {
         cv.Optional(feature): cv.enum(POLLING_FEATURE_CRITICALITY_OPTIONS, upper=True)
-        for feature in POLLING_FEATURE_TYPES
+        for feature in CONFIGURABLE_POLLING_FEATURES
     }
 )
 
@@ -286,7 +282,7 @@ async def to_code(config):
     cg.add(var.set_reference_temperature(config[CONF_REFERENCE_TEMPERATURE]))
     cg.add(var.set_remember_target_temperatures(config[CONF_REMEMBER_TARGET_TEMPERATURES]))
     for feature, criticality in config[CONF_POLLING_FEATURE_CRITICALITY].items():
-        cg.add(var.set_polling_feature_criticality(POLLING_FEATURE_TYPES[feature], criticality))
+        cg.add(var.set_polling_feature_criticality(CONFIGURABLE_POLLING_FEATURES[feature], criticality))
 
     if CONF_SUPPORTED_MODES in config:
         cg.add(var.set_supported_climate_modes(config[CONF_SUPPORTED_MODES]))

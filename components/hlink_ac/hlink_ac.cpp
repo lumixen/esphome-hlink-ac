@@ -203,6 +203,14 @@ void HlinkAc::set_reference_temperature(float reference_temperature) {
 void HlinkAc::set_remember_target_temperatures(bool remember) { this->remember_target_temperatures_ = remember; }
 
 void HlinkAc::set_polling_feature_criticality(FeatureType feature, PollingFeatureCriticality criticality) {
+  const bool is_core_climate_feature = feature == FeatureType::POWER_STATE || feature == FeatureType::MODE ||
+                                       feature == FeatureType::TARGET_TEMP ||
+                                       feature == FeatureType::CURRENT_INDOOR_TEMP;
+  if (is_core_climate_feature && criticality == PollingFeatureCriticality::OPTIONAL) {
+    ESP_LOGW(TAG, "Core climate polling feature [%04X] cannot be configured as optional",
+             static_cast<uint16_t>(feature));
+    return;
+  }
   this->polling_feature_criticality_overrides_.push_back({feature, criticality});
 }
 
