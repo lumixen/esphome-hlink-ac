@@ -12,11 +12,11 @@ const HlinkResponseFrame HLINK_RESPONSE_ACK_OK = {HlinkResponseFrame::Status::OK
 
 HlinkAc::HlinkAc() {
   // Setup default polling features, ordering is important
-  this->status_.polling_features.push_back(this->make_power_state_request_());
-  this->status_.polling_features.push_back(this->make_mode_request_());
-  this->status_.polling_features.push_back(this->make_target_temp_request_());
-  this->status_.polling_features.push_back(this->make_current_temp_request_());
-  this->status_.polling_features.push_back(this->make_fan_mode_request_());
+  this->status_.polling_features.push_back({this->make_power_state_request_(), PollingFeatureCriticality::REQUIRED});
+  this->status_.polling_features.push_back({this->make_mode_request_(), PollingFeatureCriticality::REQUIRED});
+  this->status_.polling_features.push_back({this->make_target_temp_request_(), PollingFeatureCriticality::REQUIRED});
+  this->status_.polling_features.push_back({this->make_current_temp_request_(), PollingFeatureCriticality::REQUIRED});
+  this->status_.polling_features.push_back({this->make_fan_mode_request_(), PollingFeatureCriticality::OPTIONAL});
 }
 
 HlinkRequest HlinkAc::make_power_state_request_() {
@@ -202,6 +202,18 @@ void HlinkAc::set_reference_temperature(float reference_temperature) {
 
 void HlinkAc::set_remember_target_temperatures(bool remember) { this->remember_target_temperatures_ = remember; }
 
+void HlinkAc::set_polling_feature_criticality(FeatureType feature, PollingFeatureCriticality criticality) {
+  const bool is_core_climate_feature = feature == FeatureType::POWER_STATE || feature == FeatureType::MODE ||
+                                       feature == FeatureType::TARGET_TEMP ||
+                                       feature == FeatureType::CURRENT_INDOOR_TEMP;
+  if (is_core_climate_feature && criticality == PollingFeatureCriticality::OPTIONAL) {
+    ESP_LOGW(TAG, "Core climate polling feature [%04X] cannot be configured as optional",
+             static_cast<uint16_t>(feature));
+    return;
+  }
+  this->polling_feature_criticality_overrides_.push_back({feature, criticality});
+}
+
 void HlinkAc::refresh_non_idle_timeout_(uint32_t non_idle_timeout_limit_ms) {
   this->status_.timeout_counter_started_at_ms = this->current_time_ms();
   this->status_.non_idle_timeout_limit_ms = non_idle_timeout_limit_ms;
@@ -242,6 +254,13 @@ void HlinkAc::request_status_update_() {
 }
 
 void HlinkAc::start_poll_cycle_(PollCycleDefinition def) {
+  for (const auto &override : this->polling_feature_criticality_overrides_) {
+    for (auto &feature : def.features) {
+      if (feature.request.request_frame.p.address == override.feature) {
+        feature.criticality = override.criticality;
+      }
+    }
+  }
   this->status_.polling_cycle.start(std::move(def));
   this->status_.state = REQUEST_NEXT_STATUS_FEATURE;
   this->refresh_non_idle_timeout_(this->status_.polling_cycle.timeout_ms());
@@ -266,8 +285,10 @@ void HlinkAc::start_poll_cycle_(PollCycleDefinition def) {
 void HlinkAc::loop() {
   if (this->status_.state == INIT && this->can_send_next_frame_()) {
     PollCycleDefinition boot_definition{};
-    boot_definition.features = {this->make_power_state_request_(), this->make_mode_request_(),
-                                this->make_target_temp_request_(), this->make_current_temp_request_()};
+    boot_definition.features = {{this->make_power_state_request_(), PollingFeatureCriticality::REQUIRED},
+                                {this->make_mode_request_(), PollingFeatureCriticality::REQUIRED},
+                                {this->make_target_temp_request_(), PollingFeatureCriticality::REQUIRED},
+                                {this->make_current_temp_request_(), PollingFeatureCriticality::REQUIRED}};
     boot_definition.on_completed = [this]() {
       this->refresh_status_polling_finished_at_();
       return this->hlink_entity_status_.has_minimal_hvac_status() ? PUBLISH_UPDATE_IF_ANY : INIT;
@@ -297,10 +318,9 @@ void HlinkAc::loop() {
     }
     HlinkRequest requested_feature = *this->status_.current_request;
     if (this->handle_hlink_request_response_(requested_feature, response)) {
-      // Only essential features (power, mode, target temp, current temp; indices 0-3) may invalidate a cycle.
-      // NG on optional features must not block publishing the state.
+      // NG on required features invalidates the cycle; optional feature failures must not block publishing state.
       if (response.status != HlinkResponseFrame::Status::OK &&
-          this->status_.polling_cycle.get_requested_feature_index_for_debug() < 4) {
+          this->status_.polling_cycle.current_feature_criticality() == PollingFeatureCriticality::REQUIRED) {
         this->status_.polling_cycle.mark_feature_failure();
       }
       if (this->status_.polling_cycle.has_more_features()) {
@@ -446,7 +466,8 @@ void HlinkAc::loop() {
   // Request low priority feature if idling and nothing else to do. Modeled as a single-feature polling cycle.
   if (this->status_.state == IDLE && this->status_.low_priority_hlink_request.has_value()) {
     PollCycleDefinition low_priority_definition{};
-    low_priority_definition.features.push_back(this->status_.low_priority_hlink_request.value());
+    low_priority_definition.features.push_back(
+        {this->status_.low_priority_hlink_request.value(), PollingFeatureCriticality::OPTIONAL});
     low_priority_definition.on_completed = []() { return IDLE; };
     low_priority_definition.on_failure = []() { return IDLE; };
     this->status_.low_priority_hlink_request = {};
@@ -911,7 +932,7 @@ void HlinkAc::set_supported_swing_modes(esphome::climate::ClimateSwingModeMask m
   if (modes.size() == 1 && modes.count(climate::ClimateSwingMode::CLIMATE_SWING_OFF)) {
     return;  // If the only supported swing mode is OFF, we don't need to add polling for swing mode status
   }
-  this->status_.polling_features.push_back(this->make_swing_mode_request_());
+  this->status_.polling_features.push_back({this->make_swing_mode_request_(), PollingFeatureCriticality::OPTIONAL});
 }
 
 void HlinkAc::set_supported_fan_modes(esphome::climate::ClimateFanModeMask modes) {
@@ -932,7 +953,7 @@ void HlinkAc::set_supported_climate_presets(esphome::climate::ClimatePresetMask 
     this->traits_.add_supported_preset(climate::ClimatePreset::CLIMATE_PRESET_NONE);
   }
   if (presets.count(climate::ClimatePreset::CLIMATE_PRESET_AWAY)) {
-    this->status_.polling_features.push_back(this->make_leave_home_request_());
+    this->status_.polling_features.push_back({this->make_leave_home_request_(), PollingFeatureCriticality::OPTIONAL});
   }
 }
 
@@ -966,7 +987,8 @@ HlinkRequest HlinkAc::make_activity_status_request_() {
 void HlinkAc::set_support_hvac_actions(bool support_hvac_actions) {
   if (support_hvac_actions) {
     this->traits_.add_feature_flags(climate::CLIMATE_SUPPORTS_ACTION);
-    this->status_.polling_features.push_back(this->make_activity_status_request_());
+    this->status_.polling_features.push_back(
+        {this->make_activity_status_request_(), PollingFeatureCriticality::OPTIONAL});
   }
 }
 
@@ -993,7 +1015,8 @@ void HlinkAc::set_remote_lock_switch(switch_::Switch *sw) {
   if (this->hlink_entity_status_.remote_control_lock.has_value()) {
     this->remote_lock_switch_->publish_state(this->hlink_entity_status_.remote_control_lock.value());
   }
-  this->status_.polling_features.push_back(this->make_remote_control_lock_request_());
+  this->status_.polling_features.push_back(
+      {this->make_remote_control_lock_request_(), PollingFeatureCriticality::OPTIONAL});
 }
 
 void HlinkAc::set_remote_lock_state(bool state) {
@@ -1035,7 +1058,8 @@ void HlinkAc::set_sensor(SensorType type, sensor::Sensor *s) {
   switch (type) {
     case SensorType::OUTDOOR_TEMPERATURE:
       this->outdoor_temperature_sensor_ = s;
-      this->status_.polling_features.push_back(this->make_current_outdoor_temp_request_());
+      this->status_.polling_features.push_back(
+          {this->make_current_outdoor_temp_request_(), PollingFeatureCriticality::OPTIONAL});
       break;
     case SensorType::INDOOR_TEMPERATURE:
       this->indoor_temperature_sensor_ = s;
@@ -1074,7 +1098,8 @@ void HlinkAc::set_binary_sensor(BinarySensorType type, binary_sensor::BinarySens
   switch (type) {
     case BinarySensorType::AIR_FILTER_WARNING:
       this->air_filter_warning_sensor_ = bs;
-      this->status_.polling_features.push_back(this->make_air_filter_warning_request_());
+      this->status_.polling_features.push_back(
+          {this->make_air_filter_warning_request_(), PollingFeatureCriticality::OPTIONAL});
       break;
     default:
       break;
@@ -1094,7 +1119,7 @@ void HlinkAc::set_text_sensor(TextSensorType type, text_sensor::TextSensor *text
   switch (type) {
     case TextSensorType::MODEL_NAME:
       this->model_name_text_sensor_ = text_sensor;
-      this->status_.polling_features.push_back(this->make_model_name_request_());
+      this->status_.polling_features.push_back({this->make_model_name_request_(), PollingFeatureCriticality::OPTIONAL});
       break;
     default:
       break;
@@ -1113,7 +1138,8 @@ HlinkRequest HlinkAc::make_debug_request_(uint16_t address, text_sensor::TextSen
 }
 
 void HlinkAc::set_debug_text_sensor(uint16_t address, text_sensor::TextSensor *text_sensor) {
-  this->status_.polling_features.push_back(this->make_debug_request_(address, text_sensor));
+  this->status_.polling_features.push_back(
+      {this->make_debug_request_(address, text_sensor), PollingFeatureCriticality::OPTIONAL});
 }
 
 void HlinkAc::set_debug_discovery_text_sensor(text_sensor::TextSensor *ts) { this->debug_discovery_text_sensor_ = ts; }

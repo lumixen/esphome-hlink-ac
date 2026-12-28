@@ -192,11 +192,27 @@ struct HlinkRequest {
   std::function<void()> timeout_callback;
 };
 
+// REQUIRED feature failures invalidate the cycle; OPTIONAL feature failures are tolerated.
+enum class PollingFeatureCriticality { REQUIRED, OPTIONAL };
+
+struct PollingFeature {
+  PollingFeature(HlinkRequest request, PollingFeatureCriticality criticality)
+      : request(std::move(request)), criticality(criticality) {}
+
+  HlinkRequest request;
+  PollingFeatureCriticality criticality;
+};
+
+struct PollingFeatureCriticalityOverride {
+  FeatureType feature;
+  PollingFeatureCriticality criticality;
+};
+
 struct PollCycleDefinition {
-  std::vector<HlinkRequest> features;
-  // Invoked when all features of the cycle have been polled successfully.
+  std::vector<PollingFeature> features;
+  // Invoked when all features have been polled and all required features succeeded.
   std::function<HlinkComponentState()> on_completed = {};
-  // Invoked when the polling cycle cannot be completed (timeout or a failed feature).
+  // Invoked when the polling cycle cannot be completed (timeout or a failed required feature).
   std::function<HlinkComponentState()> on_failure = {};
 };
 
@@ -219,7 +235,11 @@ class PollingCycle {
 
   bool is_active() const { return this->active_; }
 
-  const HlinkRequest &current_request() const { return this->def_.features[this->requested_feature_index_]; }
+  const HlinkRequest &current_request() const { return this->def_.features[this->requested_feature_index_].request; }
+
+  PollingFeatureCriticality current_feature_criticality() const {
+    return this->def_.features[this->requested_feature_index_].criticality;
+  }
 
   bool has_more_features() const {
     return this->active_ && this->requested_feature_index_ + 1 < this->def_.features.size();
@@ -253,7 +273,7 @@ struct ComponentStatus {
   std::string hlink_response_buffer = std::string(HLINK_MSG_READ_BUFFER_SIZE, '\0');
   uint8_t hlink_response_buffer_index = 0;
   std::unique_ptr<HlinkRequest> current_request = nullptr;
-  std::vector<HlinkRequest> polling_features = {};
+  std::vector<PollingFeature> polling_features = {};
   optional<HlinkRequest> low_priority_hlink_request = {};
   PollingCycle polling_cycle;
   uint32_t status_update_interval_ms = DEFAULT_STATUS_UPDATE_INTERVAL;
@@ -403,12 +423,14 @@ class HlinkAc : public Component, public uart::UARTDevice, public climate::Clima
   void set_status_update_interval(uint32_t interval_ms);
   void set_reference_temperature(float reference_temperature);
   void set_remember_target_temperatures(bool remember);
+  void set_polling_feature_criticality(FeatureType feature, PollingFeatureCriticality criticality);
   void send_hlink_cmd(std::string cmd_type, std::string address, optional<std::string> data);
   void add_send_hlink_cmd_result_callback(std::function<void(const SendHlinkCmdResult &)> &&callback);
 
  protected:
   ComponentStatus status_ = ComponentStatus();
   HlinkEntityStatus hlink_entity_status_ = HlinkEntityStatus();
+  std::vector<PollingFeatureCriticalityOverride> polling_feature_criticality_overrides_;
   climate::ClimateTraits traits_ = climate::ClimateTraits();
   float reference_temperature_{25.0f};
   bool remember_target_temperatures_{false};

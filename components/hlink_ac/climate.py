@@ -37,6 +37,7 @@ CONF_HLINK_AC_ID = "hlink_ac_id"
 CONF_STATUS_UPDATE_INTERVAL = "status_update_interval"
 CONF_REFERENCE_TEMPERATURE = "reference_temperature"
 CONF_REMEMBER_TARGET_TEMPERATURES = "remember_target_temperatures"
+CONF_POLLING_FEATURE_CRITICALITY = "polling_feature_criticality"
 CONF_ON_SEND_HLINK_CMD_RESULT = "on_send_hlink_cmd_result"
 
 PROTOCOL_MIN_TEMPERATURE = 16.0
@@ -78,6 +79,29 @@ SUPPORTED_FAN_MODES_OPTIONS = {
 SUPPORTED_CLIMATE_PRESETS_OPTIONS = {
     "AWAY": ClimatePreset.CLIMATE_PRESET_AWAY,
 }
+
+FeatureTypeEnum = hlink_ac_ns.enum("FeatureType")
+PollingFeatureCriticalityEnum = hlink_ac_ns.enum("PollingFeatureCriticality", True)
+CONFIGURABLE_POLLING_FEATURES = {
+    "fan_mode": FeatureTypeEnum.FAN_MODE,
+    "swing_mode": FeatureTypeEnum.SWING_MODE,
+    "leave_home_status": FeatureTypeEnum.LEAVE_HOME_STATUS_READ,
+    "activity_status": FeatureTypeEnum.ACTIVITY_STATUS,
+    "remote_control_lock": FeatureTypeEnum.REMOTE_CONTROL_LOCK,
+    "outdoor_temperature": FeatureTypeEnum.CURRENT_OUTDOOR_TEMP,
+    "air_filter_warning": FeatureTypeEnum.AIR_FILTER_WARNING,
+    "model_name": FeatureTypeEnum.MODEL_NAME,
+}
+POLLING_FEATURE_CRITICALITY_OPTIONS = {
+    "REQUIRED": PollingFeatureCriticalityEnum.REQUIRED,
+    "OPTIONAL": PollingFeatureCriticalityEnum.OPTIONAL,
+}
+POLLING_FEATURE_CRITICALITY_SCHEMA = cv.Schema(
+    {
+        cv.Optional(feature): cv.enum(POLLING_FEATURE_CRITICALITY_OPTIONS, upper=True)
+        for feature in CONFIGURABLE_POLLING_FEATURES
+    }
+)
 
 # Actions
 
@@ -215,6 +239,10 @@ CONFIG_SCHEMA = cv.All(
                 default=False,
             ): cv.boolean,
             cv.Optional(
+                CONF_POLLING_FEATURE_CRITICALITY,
+                default={},
+            ): POLLING_FEATURE_CRITICALITY_SCHEMA,
+            cv.Optional(
                 CONF_STATUS_UPDATE_INTERVAL,
                 default="5000",
             ): cv.All(cv.uint32_t, cv.Range(min=100, max=60000)),
@@ -253,6 +281,8 @@ async def to_code(config):
     cg.add(var.set_status_update_interval(config[CONF_STATUS_UPDATE_INTERVAL]))
     cg.add(var.set_reference_temperature(config[CONF_REFERENCE_TEMPERATURE]))
     cg.add(var.set_remember_target_temperatures(config[CONF_REMEMBER_TARGET_TEMPERATURES]))
+    for feature, criticality in config[CONF_POLLING_FEATURE_CRITICALITY].items():
+        cg.add(var.set_polling_feature_criticality(CONFIGURABLE_POLLING_FEATURES[feature], criticality))
 
     if CONF_SUPPORTED_MODES in config:
         cg.add(var.set_supported_climate_modes(config[CONF_SUPPORTED_MODES]))
